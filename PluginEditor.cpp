@@ -8,10 +8,10 @@ constexpr bool higherSpeedIsHarder = true;
 
 constexpr int designW = 1008, designH = 840;
 
-const juce::Colour cBg      { 0xff1f130b }, cTop    { 0xff150c07 }, cPanel { 0xff2a1a10 },
-                   cButton  { 0xff3a2516 }, cLine   { 0xff5a3b22 }, cBrown { 0xffa36f55 },
-                   cYellow  { 0xffffd23f }, cGold   { 0xffffc21a }, cText  { 0xfffbeed0 },
-                   cMuted   { 0xffbd9c74 }, cInk    { 0xff120a05 };
+const juce::Colour cBg      { 0xff0b0b0b }, cTop    { 0xff000000 }, cPanel { 0xff141414 },
+                   cButton  { 0xff202020 }, cLine   { 0xff3c3c3c }, cBrown { 0xffa36f55 },
+                   cYellow  { 0xffffd23f }, cGold   { 0xffffc21a }, cText  { 0xfff7f2e0 },
+                   cMuted   { 0xffa8a493 }, cInk    { 0xff000000 };
 
 juce::Font uiFont (float size, bool bold = false)
 {
@@ -468,7 +468,7 @@ struct MonkLaf : juce::LookAndFeel_V4
 
         juce::Path track;
         track.addCentredArc (c.x, c.y, r, r, 0.0f, start, end, true);
-        g.setColour (juce::Colour (0xff0f0804));
+        g.setColour (juce::Colour (0xff000000));
         g.strokePath (track, stroke);
 
         if (std::abs (angle - from) > 0.02f)
@@ -480,11 +480,11 @@ struct MonkLaf : juce::LookAndFeel_V4
         }
 
         const float body = size * 0.36f;
-        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6e4829), c.x - body * 0.3f, c.y - body * 0.6f,
-                                                 juce::Colour (0xff1d1008), c.x + body, c.y + body, true));
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3d3d3d), c.x - body * 0.3f, c.y - body * 0.6f,
+                                                 juce::Colour (0xff060606), c.x + body, c.y + body, true));
         g.fillEllipse (c.x - body, c.y - body, body * 2.0f, body * 2.0f);
-        g.setColour (juce::Colour (0xff7a5230));
-        g.drawEllipse (c.x - body, c.y - body, body * 2.0f, body * 2.0f, 1.0f);
+        g.setColour (cYellow.withAlpha (0.75f));
+        g.drawEllipse (c.x - body, c.y - body, body * 2.0f, body * 2.0f, 2.0f);
 
         const float dot = size * 0.032f;
         const float dr = body * 0.82f;
@@ -525,8 +525,8 @@ struct MonkLaf : juce::LookAndFeel_V4
         if (id == "white" || id == "black")
         {
             const bool white = id == "white";
-            auto fill = white ? (on ? cYellow : juce::Colour (0xfff7e7bd))
-                              : (on ? juce::Colour (0xffc98a17) : juce::Colour (0xff2a170c));
+            auto fill = white ? (on ? cYellow : juce::Colour (0xffe9e6da))
+                              : (on ? juce::Colour (0xffc98a17) : juce::Colour (0xff101010));
             g.setColour (over ? fill.brighter (0.1f) : fill);
             g.fillRoundedRectangle (r, 6.0f);
             g.setColour (cLine);
@@ -938,10 +938,10 @@ struct MonkTuneEditor::Ui : juce::Component, private juce::Timer
                                                  cGold.withAlpha (0.0f), c.x + 240.0f, c.y, true));
         g.fillEllipse (c.x - 240.0f, c.y - 240.0f, 480.0f, 480.0f);
 
-        juce::ColourGradient disc (juce::Colour (0xff5b3a1d), c.x, c.y, juce::Colour (0xff0f0804), c.x + 188.0f, c.y, true);
-        disc.addColour (0.54, juce::Colour (0xff4a2f18));
-        disc.addColour (0.78, juce::Colour (0xff150b05));
-        disc.addColour (0.92, juce::Colour (0xff3b2615));
+        juce::ColourGradient disc (juce::Colour (0xff2e2e2e), c.x, c.y, juce::Colour (0xff000000), c.x + 188.0f, c.y, true);
+        disc.addColour (0.54, juce::Colour (0xff242424));
+        disc.addColour (0.78, juce::Colour (0xff0a0a0a));
+        disc.addColour (0.92, juce::Colour (0xff1c1c1c));
         g.setGradientFill (disc);
         g.fillEllipse (c.x - 188.0f, c.y - 188.0f, 376.0f, 376.0f);
         g.setColour (cGold.withAlpha (0.35f));
@@ -1021,7 +1021,7 @@ struct MonkTuneEditor::Ui : juce::Component, private juce::Timer
         g.drawText (mood, 466, 434, 272, 28, juce::Justification::centred);
 
         juce::Rectangle<float> meter (492.0f, 470.0f, 220.0f, 7.0f);
-        g.setColour (juce::Colour (0xff0f0804));
+        g.setColour (juce::Colour (0xff000000));
         g.fillRoundedRectangle (meter, 3.5f);
         g.setGradientFill (juce::ColourGradient (cBrown, meter.getX(), 0.0f, cYellow, meter.getRight(), 0.0f, false));
         g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * juce::jlimit (0.0f, 1.0f, shownHard)), 3.5f);
