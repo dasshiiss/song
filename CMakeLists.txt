@@ -43,3 +43,10 @@ target_link_libraries(MonkTune
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
+
+# Optional: standalone DSP test (no JUCE needed).   cmake -DMONKTUNE_BUILD_TESTS=ON
+option(MONKTUNE_BUILD_TESTS "Build the offline DSP test" OFF)
+if(MONKTUNE_BUILD_TESTS)
+    add_executable(monktune_dsp_test Tests/dsp_test.cpp)
+    target_include_directories(monktune_dsp_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+endif()
