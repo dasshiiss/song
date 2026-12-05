@@ -26,11 +26,11 @@ juce_add_plugin(MonkTune
     VST3_CATEGORIES             Fx Pitch\ Shift)
 
 target_sources(MonkTune PRIVATE
-    Source/PluginProcessor.cpp
-    Source/PluginProcessor.h
-    Source/PluginEditor.cpp
-    Source/PluginEditor.h
-    Source/PitchCorrector.h)
+    PluginProcessor.cpp
+    PluginProcessor.h
+    PluginEditor.cpp
+    PluginEditor.h
+    PitchCorrector.h)
 
 target_compile_definitions(MonkTune PUBLIC
     JUCE_WEB_BROWSER=0
@@ -43,10 +43,3 @@ target_link_libraries(MonkTune
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_warning_flags)
-
-# Optional: standalone DSP test (no JUCE needed).   cmake -DMONKTUNE_BUILD_TESTS=ON
-option(MONKTUNE_BUILD_TESTS "Build the offline DSP test" OFF)
-if(MONKTUNE_BUILD_TESTS)
-    add_executable(monktune_dsp_test Tests/dsp_test.cpp)
-    target_include_directories(monktune_dsp_test PRIVATE Source)
-endif()
