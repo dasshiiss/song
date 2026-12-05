@@ -1,119 +1,1128 @@
 #include "PluginEditor.h"
+#include <vector>
 
-MonkTuneEditor::MonkTuneEditor (MonkTuneProcessor& p)
-    : AudioProcessorEditor (&p), proc (p), orb (p), keyboard (p)
+namespace
 {
-    setLookAndFeel (&laf);
-    setSize (800, 640);
+// If turning Speed DOWN gives you the harder tune in your plugin, set this to false.
+constexpr bool higherSpeedIsHarder = true;
 
-    setupKnob (speed,     "Speed",     60.0,  [] (double v) { return juce::String (juce::roundToInt (v)); });
-    setupKnob (tolerance, "Tolerance", 10.0,  [] (double v) { return juce::String (juce::roundToInt (v)) + " ct"; });
-    setupKnob (amount,    "Amount",    100.0, [] (double v) { return juce::String (juce::roundToInt (v)) + "%"; });
-    setupKnob (transpose, "Transpose", 0.0,   [] (double v) { return (v > 0.005 ? "+" : "") + juce::String (v, 1) + " st"; });
-    setupKnob (reference, "Reference", 440.0, [] (double v) { return juce::String (v, 1) + " Hz"; });
+constexpr int designW = 1008, designH = 840;
 
-    auto& a = proc.apvts;
-    speedAtt     = std::make_unique<SliderAtt> (a, "speed", speed);
-    tolAtt       = std::make_unique<SliderAtt> (a, "tolerance", tolerance);
-    amountAtt    = std::make_unique<SliderAtt> (a, "amount", amount);
-    transposeAtt = std::make_unique<SliderAtt> (a, "transpose", transpose);
-    refAtt       = std::make_unique<SliderAtt> (a, "reference", reference);
+const juce::Colour cBg      { 0xff1f130b }, cTop    { 0xff150c07 }, cPanel { 0xff2a1a10 },
+                   cButton  { 0xff3a2516 }, cLine   { 0xff5a3b22 }, cBrown { 0xffa36f55 },
+                   cYellow  { 0xffffd23f }, cGold   { 0xffffc21a }, cText  { 0xfffbeed0 },
+                   cMuted   { 0xffbd9c74 }, cInk    { 0xff120a05 };
 
-    for (auto* b : { &lowLatency, &bypass }) { b->setClickingTogglesState (true); addAndMakeVisible (*b); }
-    lowLatAtt = std::make_unique<ButtonAtt> (a, "lowlatency", lowLatency);
-    bypassAtt = std::make_unique<ButtonAtt> (a, "bypass", bypass);
-
-    keyBox.addItemList ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
-    scaleBox.addItemList ({ "Chromatic", "Major", "Minor", "Major Pentatonic", "Minor Pentatonic" }, 1);
-    keyBox.setSelectedItemIndex (0, juce::dontSendNotification);
-    scaleBox.setSelectedItemIndex (0, juce::dontSendNotification);
-    keyBox.onChange = scaleBox.onChange = [this] { applyScalePreset(); };
-    addAndMakeVisible (keyBox);
-    addAndMakeVisible (scaleBox);
-
-    addAndMakeVisible (orb);
-    addAndMakeVisible (keyboard);
+juce::Font uiFont (float size, bool bold = false)
+{
+    return juce::Font (size, bold ? juce::Font::bold : juce::Font::plain);
 }
 
-MonkTuneEditor::~MonkTuneEditor() { setLookAndFeel (nullptr); }
-
-void MonkTuneEditor::setupKnob (juce::Slider& s, const juce::String& name, double defaultValue,
-                                std::function<juce::String (double)> format)
+float smooth (float x)
 {
-    s.setName (name);
-    s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-    s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-    s.setRotaryParameters (juce::degreesToRadians (225.f), juce::degreesToRadians (495.f), true);
-    s.setMouseDragSensitivity (320);                 // long drag throw = fine control
-    s.setDoubleClickReturnValue (true, defaultValue);
-    s.textFromValueFunction = std::move (format);
-    addAndMakeVisible (s);
+    x = juce::jlimit (0.0f, 1.0f, x);
+    return x * x * (3.0f - 2.0f * x);
 }
 
-void MonkTuneEditor::applyScalePreset()
+//==============================================================================
+// Pictures, stored as Base64 PNG so the project needs no extra files.
+const char* const bananaData[] = {
+    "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",
+};
+
+const char* const smallMonkeyData[] = {
+    "iVBORw0KGgoAAAANSUhEUgAAAT4AAAEOCAMAAAAnnIuvAAAAwFBMVEVoXFSooJijoqMqHRdhYGBcWlssKitEKyDg187My8yamZqghnXJqZToyrYuLS0qJyjS",
+    "0dKEXk7BvsCCfoBSUFDAvr5BPkA+PUBBPj6BfX6Afn+Bf4A+PUBAPT5CPkFBQD9wUT9+f4Ds6+z+/v7z5dgDAQGjcFWjblSWa1abcVqXdGQFBAX16+EqFw7q",
+    "3NByV0tPOC0zIxmjd2QZFA8MCQoXFRbp6ellSDpVQzkwKSTb1MvY19coJieRbWHHurDMw7uhN/A2AAAAQHRSTlP+/y72MUxP//8oR////zKwR/8vL7QkTE5P",
+    "M0ZGsDG4Tf8xuAD//v//////0P//////////tbIO///+/ymy////I5/GpwAAJyZJREFUeNrtXYlC28iybVmAbUwSmHvv23eD1JK1G7xi+///6lV1t3rRZsnI",
+    "BpNoJglJgOBD7XWqikx/w2c7uIFn28NnIr8feIPbXzN8fm3/wNf5Gd++zV7YM7v5A1+3ZzG4fRXgAXw/F3/g6wTenQIP4Lv73vAttuNxj1p7Y4AHz+vge8I3",
+    "HjPXePduv9/daM9gvD0Vz8X9+8wED8Tv+8G3HQxQSviDL7HwvN39/PnzZjAYjDtpHqjtS+npwXeQL2bZ3wVstY+A0X77FyaP7UC8f6v6nN8IvsXg5ufPonF6",
+    "OYrj6x2I4jFTAO62+jN8B/gW44FU2JfOD9NnMIr11gDivJrPe/XwgYv4KSzdy+kPk0Kwh5Vq+17/ma/c87awdJ0gvC1ZwsX9W8OHXHHctx3cdLJ0rSBklnCs",
+    "/Rt3r03vfq1J25Zn7UfQsMMwHSZJMkzZE4bt3Mnb7UDI9tsRHz64QvhQ7I68rpdwuIopPp4Pj+dRCr/sKInhT1dHUQQA/zHWk9ua5318dfCx4L/+daXLeJkk",
+    "S8ANMMMfDEPtV9+n9CleLuM4sUE807BGCO3jJnV2u7gu+BZo7xpkLol3AA+g5DmUuvA4/GeH/0+pQx3HASw9utshoPDe8fBUS9mD370ofIN/fq2TiQRkLkbJ",
+    "8hwOGaAl3sgfh/9EEVj2NpPILKPL1D7Jz/Tgdy8H36LBGKVL6nMwnBwsygBkkifekjA66i2USPjQJ5KG3eG7mV4PfIPKKCVMVgTMGOirDpBABh/X/GOJn+PK",
+    "d3BA18GxxMl6Pe8C39vgauAbV0qePYzRr6LCFtCT8Mm/cdQfuY4GL/7G4wCSVXhx3T0/fIu/KtUWFHaH2AkfoXDKIcr/K8GpA8tVm/uQ9cvlhe/s8FUHr8zH",
+    "QhziUOFY9QdUWUesDj7lUED2VqH9CY7j3PBVCZ4dJgSxy3XWMeFhcYth/yrg0/wxOBwad/Ycs36E77zwVVQpwyULgCnzmtWCJeBzK+BzC+7EYeAl3f1uHz3e",
+    "s8JXESPP0ySmvufIKI4/gKcuT7lQ1iqs+lCWza3CE0Lm++nXhg+dbUH0UjR4PqUi9nBkRmE6XuEUTBdR8T7C4cbhKSHz9GvD91iqUoYJBLieUsZKl8p/71Uo",
+    "dCG2QZn1fEqS9JSMoye3ey74trfvRfBWmFg4VXGdDp6bG78azZV5iEu9DCK9E+uCt9OvDN+/Fz1GiAmt5zSi14yseieKAKLzOb1a8Db+wvBti32tELIyDJAd",
+    "1zmGXR2CWo7LfgN6u0xPLrX82/Trwvf4a1aQvCdWrhNJgvAazQhW6KwowsD/Xua0KZpeQnV7h29RsHoQImOMh6beNesmdcZN/udoSVue91IWq5wS6PUfMZ8B",
+    "vrGpuCHBME/CVorb9FSj6EQEYAW1BvBIYr985OmlynwO+Ma3puKu0WHk7laWmdyqoNirqAbo4Ak4aeYtw5cPPq894tcjfI//YYBnJzt0GK4mfI0lAFmKykNn",
+    "asLHHMcy+TB6gN/dzeLLwfdoWr1hzOM8pxgiVyivlm5QBiC6mrznIYBEs7cM7ZeXXhrCt+MvBp/Zzw9jnzqZymGrgpAKrwsf49AcO9ZtyxzheiBWSfoBjwH4",
+    "/viV4FuYPgMTNBSaKj2tytUkeggedNEgHYNuJPQjKSupohSelNw21Vwevw58JhsiTbCBQ8tC1lhBYU3xXbwcDodALOBqGqYJrzN4cQ9Gb21Iby/yR3qv69mJ",
+    "n1Gq+1etYlInduyB3vewDBJAuFoNe9DbuTWK5z3LXx/w3RcUNxOSh+becyr9hwkfJnUntms7yJ4VPEcjS8fv/ivAp5u9EFpAmUzQXF3oigEzD0codxGnkwXa",
+    "ih7ZPLOH6LWD+8+H71FzufYSSyGFnrZjJhz4G48KeLHiSfuwa8ce6/k5APCi51Gv+JE+w70UaivUqD0ZDAujesxhvAx2L2s/Cp7FE1ialXjffi589xp6wyc/",
+    "czTgCvV27iL0jIL2Gss1OQ2OXsR/2tu9JcCkv2B5CGi4IvPi3AGBFgvo9K5G7oz9p+HLJdAjz1L2OICkrwT4Y/BtdbsXZzmtzOP9IL0IJTVWSKCLdDOaXgK9",
+    "tTV6fjbh2yhKwtvt58F3OzPKK/5u5/NsC4hjLPliPwvOFEImeFOYXmR+3Ihe2I9NDMlIlz3U3wDs31qTv/PBt1jAlFT+/A1nodgkxrbkNlLix3EM9Fl8COcu",
+    "IuvMzzJsc2D6jzEgI41io9ypZTbaIeYdkK9RyEA+iOE8ia3NcxAp+JggBkFkkV7cLzky6XP3PrNtNVJmwwwKcJN/4RgF0Fe0L9QOdcEJw+EyJsCzZWiS5ZJn",
+    "sPi7nG1b5XHDITTSdztGgPH4u8Ufcc3+5tk0e8L5Aooba95D+tYA3/ifXit4yHwSY3bSKAuTJUzCgC9fobgpYVwpivbR4x4c2Mw7Pz4RvJREzw2Pht/2DPDd",
+    "vr5c8AmRwIH+WqcUOFhGONHBrP19I3rPEfl4+EJaedVzPzZi5/O+iFFBzTxoDJ3yGYl1iILn5scKP0wT/xLwQSc4QxKCI+IdmuMH8nhamY8cKo1ewQRK9ZV0",
+    "v8X2LzZ4DTPD8ByfGa6Hb3E3uxB6UNdnjUyZ2eWEBAwgu2vumljW5ih2zP8mBuVqwCd21PPaOKt5xPbdzC6kuKyb6dK8IcTiG1fQRpddQ5WQWDy2a/Oo6OX9",
+    "nvFgZyU/+X472J4E32B2GcWFcSukcGjMx9z4QT1GV92VtbcmtTny3CaEWPvDBsPiFtBhND2ydaTq5uTyKbmO8F3C+CFRF8NqRl9xzUkOKMgsDfQAl2BvkZiY",
+    "Iwjz+Zr4ljWKoue2T5Rbv1aEcgBw3D1svj2/+KV8kKjMHGVRi6853cTf5CYLfCaJJ5aFQMIv+8Mh4l42iAJ4NofRJpe/o4Ae7LazroOu8A3OH/gtPeFuS/QX",
+    "dLtaZXM9CiqkR5O3iCNr+cRer0GPLVROrU5VJ4ZWS980qyztNyZtZ/e9YZ5elIbXwJVkRJMM65g5w78/kLUR+vG/aJbAgHyE3NFYMji79UtzFn1hEgG7TD4N",
+    "9YrdcVUcFQUJii0BflDQLvfQEnaYvQ6ryB2DbhWX+/fzwkegKqChx4lWItvVy1nW83HZO1SIUchaHM2om6DD4ATU3Xi1qFQSmpWKM2T6ifiFUM+qgc9wG3EL",
+    "l7qpJDqHVnD0Y7WKxHrFahaZh3RY1sQqNJ6LCkw6UVd6D1tiXvwrThG5UG0NtU4FKlmz8RvZdW2OoHXqBgUuQcGmghjis1nN0FDgbadq83nrLmEqigVeoXXu",
+    "KeEjbQKQWgewHh2NAdXHgvB5VJK9sMuPGBpFi5lBTiAdqVNnKVURL59kc7jbAOkLdft19LHqP318PP9IDWKYOXfCirZG0ef9vlOv4/7X+Wt9yyfRX2dcNKi/",
+    "KEuWjlokYA3RR3pMfYNNogXntEgKZrNfSc1AHOnYyz0bgksxN4NMK09no00+Jnyg/KP2H576XpGGjaLoG1R+jZtP2vXCz5++2UPCNhpgxcVTlm/ut0CvOfRd",
+    "HzOcgbJ+EAuoVrSaiDDUAZpL226Nym3fDmRe3VNEJh+Kn7J8fpvqSdRcUt0fl9654ofJcVjNBgJ+Oh9idt+1z9urAKbWgVSmmiufF51lKDZvVT+xjtKDjuEv",
+    "obGpp/OHpRZDy3qpMpG3x65t8vHda2+cCQzkDhOLlGUwTZ5QgyW2K/biRueG79lXjtr3ioQmnkViO0GGgL/GXVkGi74UmIjqEvSqq2JdKD4vVdCLuhucXfoC",
+    "FbsQ6Ty0FJyPRUEyNyx4D3IaJeMj6B1UHnWwSFjRnpWOw95cRnk155PwSZ5KDjFEMAVqwoXhS1BxI71dAwjaBSVO5yrkDfqAL+igvRA5O3WDExABquBv3BG+",
+    "j5evwqoQLAhGll0rN63gO7x80PPCp5CVwsRrgk8qiz3oaPs+XDwl+6Cy/gEAkpPV7njgso46hY4hpbX4UW9pG/sQ2sOnSvf2aR01TrMLCmU67kaq8Uuidv3G",
+    "58awmbSJHANlACrgUzMAqm3PFiKQ7paPRCOy7hyrjOr1EJs/gZVUFZtawmc1bP9KD60+xUir4VYPLQo29nKuMRNaw7d9V5YYOjIWaS2DcxtJdnnVN6ppG0Yb",
+    "i3SuNclP0EDCIu165hv5HVh5Dq2FD1r3iUaMIZ0tX176BZdJkmNSOE+hc90m+ggqdJC079sewvp6X1cDED5lVfCJaNqTKRGKH+k8+6KHARH0BRsafeuJtW8P",
+    "AUiAb3fXOo7+pEZ9Q6utCO9DvXtaB5/rKLohWL+W8I1l0JIUpcaC6fgknK9FSj2fM6GbzyHEOzy3bFar0luuwsBVOQQdkI/IvDq7bv+9I83wyR4WtdUCypbw",
+    "Kb6LVbBaEIts4EUDnQ602ceuP/T+gQHQ5CsaTfgGgQBXEwVdBLda/gC9qO13T/WaEr92Dw8rPw+V9raE72bWZI/y+CKPQ2S80RlA5l8OoPJR1Bn4UvA9X+1b",
+    "VRwEfEk9fNqAFE4LqNilJXw/BXzzBo1SGHIUguA0AMUv3T/yYCbQCc4Stf8uBDJvG1ZKX155gdpfIneakG5+d9389XDEgufN5jThk6MDHZ9IEg3IOgTrC6aY",
+    "WIwnNGr9CRV8aVn65OIx/N+LO8InMw5S/WUbSgABDbB0VmAGR8GoO4bR8+nQoyU+7IF0BZaz8yfQ0jbPqVwrw7aTUVXNbQ3frGXTOdBZOiACh9OROP1BGuAJ",
+    "/6jVAF/uNvjq8q7w5QlbeGj+sjfF8l062Yyer+KJtLwj9tyaBRZsqwd96gafItnvGxtWh4rgixyer+Wxa+GT7SNB4Qg7wSejvrTR8e4rExD7EFwbfKQOPtFG",
+    "ymv2LeFrjvpy6T/UJMDJ5krgm9fDl8+IcRjzqsHshnSJ+sJGQbIbah5X8YT1yuvp2wVonnfMfraCL4/6klrJGzU2HKzrgG+lkt5K5XXkQHfYRfq2ry9H4MMF",
+    "AQ0VS/sq1DeYqHZHnefllAPpeVvBJz1HQ9egmWZiPV+D+7COwscZdB7pFLhIz2E3uN1Gfn8ctOl2f/ZDtGZbHXxMd7vlvLLL0cA03L98uNn12c+oqeCnew7J",
+    "IbHHpEOXo4nnOWmu2Y+uQHmV/Ykb4VP10vdtC/gGdosAhHy8U/11lLcaPrFSVdHngOjSBT7rdPis4KtnvGbW0QSfT8IuxXpVbnluNRxRDd/X195DbcXF0bfo",
+    "UUk0nQ26wNfY8vOb4buGuoH0fuGuAT7YTpF2gi+PWxrJDs0kp/Sqcl67UvoEiNrADlCcO8DXZL+CZpITuYaoWXreKvjUkLEkqSFJqD18601TnyOwP0hQ/ELw",
+    "DflqgOrDZtSPteX3pHW9pdFzREGT8UuuIWp+PswlPZjW32PxZNCMu4dI+y5bkwZCnd6+9oqLNN9Lvwm+WKc3k/b1Fr8RvgbnkTxfF3yrrBY+mDlZ6TdnjsM3",
+    "bhP2VY1ly3LVNWRs2CqS3+4K+MQaYNipterGLs3hWx2J2oPR6sSJ2q8BXzDS5gIrD7Ew9HLTN/vZDr48aibHa55VqcdqhF3Xa/Adfm2xWU6nQtSSGPd9ST85",
+    "W/4VlErO8eha+mzK+Cxpca7D4TvQYdZTTuy8/aMdfLJY2kIJA8vYCj9nu0CuQfYCfa4tLo/FiO1aaruHGCvqF75oBEtBV3O5ySxiReYouAb4VLPmqQI+1h33",
+    "FLNU3OZuD998H7T5KvD7iCydQ6T4fteAnlZye6q6dYYXznx1KEmcyiPHJwFb8VuKRKfg+TPIQR+p98WqXlU11oEnSNROjfxIaCN8i7F+JdbqzreLnq/mUZ2O",
+    "tAI+4AYZa6bzI6GkYesw36XYKfW6Irzq+2xl+JjZS1/Kq7JJjdiB1BUWAq43z9/5UZ6DZOVj856n71BVu4Qq4Rv8d8U9dhJ9Z/QiTfjYTv182z5LNvzdqhK9",
+    "SvgqTopfS8nzZPTUEQDi5xcL+Doot7gM7O3fGtfgPL7VzNB/Y/ELRmvVpaTahSAUPfPGmbFFjbReemN/a9snebHQZstdBwbKsADCj+3a+zyk9caW9eYba6+a",
+    "aB0KLh9l24w8ujOH9t7vmxbQFde1hOH6ygpPH4xaoNxC+Rpf2P3lq5Z47jUem9YfmtvS4IKB76tBg28MX7TWNkGwmyKwEy9eror7I5u3R5q70vDQJCyiTH8D",
+    "+LQFnAmexYSNNxVnQsq7Nw349PMluFDKy2B1k9p99U3hw2LuytiGt6q69Yjh3qBpc+5Ak71whbeJ0QaolT7fVfqioGkVgjpJe79o2tu8+KeZvkjeE7uw1ArW",
+    "b5l2sNOBqzYHkbfNW8N1t7HETXDs6BpVq/TS0Xe1fC/Hz3H/bdG8s377S7s0ict3Hb7LUcEXHr4pfKujelt7jIeUF1RBvMIO/Ak2W/zynY2fUaWvujbReG9C",
+    "wqcWVIVxvoeDzf76yvitvl/aBuZ8E9djB8520HTtRMIn17SA5vKjkpSvwoIwKPy+2ltLLhGndlreKpLj4vYSB35lrwRnMHc5fPP9NzR8qtTyogV773DNb7to",
+    "fSlLWr5E+AxXdIdd/XKB9Q1tH9EWb4Sd7wYS0/IxVjR1Nfggcxte22hkB9unbrWFK2nl8z5aW/ik8K18z1UzIAw+7WBQ+t18h7axGYhBijL/sxN8SviI58hj",
+    "uhw+Twtdvp/x0/wGVpVPg0/yMMKduFeVSx87uES/aeQXbLRDWaGvYoyOyiujFhBgqt2JzO9kp98z7d1oa69CpFXJEO1t3AE+GbWEbEuJvrOY5W2ZMn7775rr",
+    "Eox2pZzYgw7w6Y6DilVN+goY7XKLdR08W3MzWZ3w2foVOBQbuZzqrQN8slgQxp5nnq1yS/BdAREjMFhKrRaewqEEH3u6q8LB1DbwDZTl87RDaXL7kA7f1fTK",
+    "o73VvPEo0u8rwivPdPi6eF4JXyyvfhWWN6ljKbiA7grcB7smMCdRrWZvjOOUCRWXVoYnwJeHLaG6OSdn98HxutooyJXkbaLz08DG1oco7BU7joTw2SfAdyfh",
+    "01CTbzjGuk7I277+YLNMJUidcTSqLHifiFfnqMm8bQWf3O+VUiV8smjA3lK7isU20CspH9eNohiay+qbWKE7DT5p+paeYxx4FZeaMR7Smu3h149dJEfervxO",
+    "jyZh4cIPnzqgmT4r2RY+mbHFvqszAs0dTrHO84uuhGZr7D+J8lTDmF1MYz9no1E17TfuDp/9lNE6+PRLC+vRJ1u2qshTaUSkFVFIebV7Yb0uoodZPjXOYr5v",
+    "u8MHpT5XaW3xkWdmhD+LPi0erv2bSEzmVA7CwhJo3ANd2M+YxBmXGbR+np+W7rB1gY/Wwgd8I3UlfPWJedhz07eOtbw1t6DKkxH/UTwulewy1hbDs47YUwy7",
+    "eo4pkdPOYgS9Uvhwa1j4ibHfiKxwvmvUNGcTlHavk8ic+CyuBg3pLuPbhLEsrHSXj6u1g09uo08a4APb4CmO5Vo434sp8Ahf2DyBuxVBVDkjl2O6t6uPK4K3",
+    "M5I0Xpx/4lcxGXygut2rfQifrUbQ3Vrpw9g5+bR1kHlyPxdBe1C5rR2qn7p4QVtVe79DcaU9Oo1MrNT0cMhe1Zr/9RT48EJUjenjE4XarfALl/1i7QjdvubW",
+    "OGyejesnAUq3oxPiU3WBiK14yJ3j67gDfHJD1RK+GQ3wgXVQX55tXayXg8JnhrkTa6O7ELYacD8hhcMhXHWj6gVvwCDj59hkbkr1OwinwIeJc43yinlW7Uot",
+    "5G6jS9g+3J1uFbmK4ZpYcoAz2sP4Zlxa45GMRpqNLOxZwMImr6uLAh1VIXMXv6vDl1DaCJ9+J+ViZXuQvuqr4wQu/RC4C+JX7z8hm0iPtB8M+iihPNrjp5TZ",
+    "Sj4tq2+fsRm2L20MXFzWs0xLlybPHyrvw6ZTSNXsKCAzjYTmA3w/HrTBFhsp23y6Hmk8vL6uJ/XtUw4G3/vL8bBZ1LD0ubj5hda5Wh1vmnHZk4ob/fixn3h+",
+    "Jjjy4Yry89lOfgGB1UmU33h5vZ92gU+GzS3gc3ztmFocXZjz/tL6+q/68B8Pk8xj1RS6JEmygiPyuS0Sl3M4AzmuOJzdsWQQe059yUBsG6frwp6H5wvt1Ku7",
+    "KF1xJn4vXW70MPEYQHhkw89w5AAvyLMSgTa35mpO8X3cET7V6vBpHXq8+8vywrl+xOtyY6J4/anFYT2bWBoPx8IRFwEThQPFKIaMtYil5bwl5mmLlTqqrlFt",
+    "DlmzTttsX9iiwwa9fD0ECPenp24Hq8UFNS2NAFcFKybIfN50jpCt7lApnM8cg+MWGmB8PlweH/KflNftEvNx+LT7fzte8POK8Llq8WlG9TklVBRppbusJ91A",
+    "cQgOWQX1ZxfxgJmf6t4Aj8DARbPqu3opRjGjyKgpPORta1qEj6rVQBnVDPqvwbQrfKrcnAjx8xzHrdt7Co5LH6zG1OiECObAZXgVNRx3ivQMNtV2x8ItJLJW",
+    "p+wJiX3ce1K+y2UV4HNLe0iRAKX4d51Vl8E3VvQ0n/c7Xcet2tzJ6zqZ7n5brWaqN2lWUF+5MfJ/kr+fEC84iUXiOEmTySbQBN/8TA/izLhbUibZE6N0l9gv",
+    "L91LLVUclyFaV81YuBXhC3ZUjEB2ZUUn72lMrU3NbPze2Ea5topH9Rhg+QG7GvGPJhK+wpliASmIwk6ThffBSfCpU0TsrnleeHFrjvxqJ35LitV1a0XVKaMI",
+    "S8bzAnpBlXks/6n5nZzQWvjYViCYnEwapk3b8vuk+IUYvDiu8c+Ud8c6lBq3iJN9dDKbHYo3+o4EJlP7Qlk4j4NFDqbdfjvy707klRe3BB+uZjHk4BT0BDn3",
+    "Vb8v6OqPY+TBPPeF0uIuMY9Bdmv+GgWQuc3jb6RERRu4E7ouFjYLXJWoPe9b8u0M+CiL/wC9pRZJvp6CHodPG6YUsbNmYIuJnKhQmHPW624GsFCDmhPsZeDF",
+    "6XW5BsD3sJ0UdD94VL4W6TVAaSF+gMcYFX+9nZ4MnzaSNaQof9h7chRVzS15LqAkDWvvsQUnFgKqIuK5/4FFYj/yANY1l1ENw+EyNrYUvN4vPgCfNhCI5g8f",
+    "TX1LZpAxds34Dzzw4YTI7+hdc+sji9h+5LbP1Sx3tixXwN5Okz0JnzrcjkNtuEdHuhCnHMfwI9N+XJI/7CRG7V7tpk0hinyM0bBXB8LysB9y3LTFjoKO8E3v",
+    "tfUt0AhgfEGqHzgyvwysHvjF9gtbFxmcfI24LHrkg2vZHnLXoX3XNbJdw46CrvBp6stqiplUYOH1dcYzL9DSijIwANjy1Y6eR0b6UpHFHj7aTWHSZ7hdR6d6",
+    "fshpFKfJ9d1LwycsMhpWzzXcMHWyQvCcQz8JRu04FxCojJIGybM+3g34kTmlqCWLC4p7u+gDvunj37UFQsMlFcsgjPt4Ej6zUGFWjVYt66hoJyex3BRrYrc5",
+    "6cRuGT5aUBqj34Vj9tvptBf4pmNjfdU63vlsxkhLEtlaLI9fSNb241SVy80XHzVy4H3w4aFth7DxaUXsdGVZPfUBRMXKuM2ujZiBwx1Pp33BZ/oPcMFDAghS",
+    "zfXyXhxaxWwXJ41GHw5cYy1EFOCCIxFhNNogMy/qe9rU0zfJ8aKvxlRsPbXbEr7F3Wuh9M0kkPLCNtvIxuq0YPiSo34zZUocSXbYR/h7J8I38WS+6apzJelp",
+    "XaHj8BX0Fz3BcEW4DmOWyNaKofAlpuLay+KurNwR71H+PosMLQpWGnxsQHR4Cp2gFXywpbm0eDNMk9VqGcdMk2NY7wRPkREBcc4yrKmhkz2U5T4FwR9ZM3yD",
+    "3uGD9Pf2rXNjFduodLesoQOEAKL1GWReETUbyuuoC5Nnga+8AvF4cxAZIx52otM6izhPLNjEvkfnEKn+f3Rm3ZU5h6vgM28NnQE+sIBvXQBkU8CY4wHxhpLa",
+    "cAa2ivmTifVgPfwAHwvtf9+fnBXAH8r0qRKck0kC+N30PPDBxvAuAMK2T8/jzpkvdg9rUPYxZoQnyyZZxt6a7M85U5nRwowUz3nD/jxH3dJ1APDXrCWCCQIh",
+    "S+BYrYkrRRCbC8xze5ybw/D7cT74Hig1pY/TIOOX88OHPqQJwdnMlktNE7Z2iF8VoIggeLcqN+KxIoQqf+GOUPoQnUv2HiQ/Q51IxJ1Sq8vAh2WEgbn0X653",
+    "eru7efw/okYJGXw0JwiiH4lLCywLbRSWADpe9uMsUyA/HjINPUdv8yc9Ot5j9zrY3YR327bfGZAgdPb77c0AU8VHRQz0BDkBkmEqBMvDpbssRgxzVqKnZr7y",
+    "1wX4PZzFazxkYh2S1ubnLPBYO9B5dvgYhNvtdryF2x2Dv/4aj//aliqElJoDmPhVsuQE8z2fwApaO8QOvFvq4cF7nsP6/ZgwMhU1SRKMLqSEr4eUrRV8R48Y",
+    "xcpGM+Ico10LW8hyvScsMlC99i9Z2dTr3/rtJ8V9Kjl8VE1XvA0+GT7ZHV7yqoIwezljM7/agJ7W46Qmt4J65PWKX8QIpZw2T6suO6sLk4tPhk/Rencey4Yy",
+    "yqBzzEZ7qemudx7QlmetSzLHq4cRMJkp+yKoq9gSik+VDXtMOT4Gn9LelUcla05Hz6kHT3oR8DIPgusTtd1THVXXuCJk42babWL174qoXg1N3k8/HT5teVNW",
+    "7GkVTlKX/069slNjZ9XUG+WBcuZxM2LW53NyCahHbvleB58P30Jjtomelltzk5q6tHTlmysviB996DwUvcEH+L0WNEVGogCBkkepzonwxHG/fJmZtt9w8fnw",
+    "adyOlKqg2PEKAzXcBRe6nTljG73K5OFHJ8tnJUiF4TTndQx9AWsymXADIv26I6cOwOUKXoTsL/QlfB+DT22uw8FsWmfzeJdE9NsrDBNg+NClg1G4oQGzRVAS",
+    "x3KEJDEr+PSb7KczwM8En2K2wQY3Wu9xtd06Ra4Hz+Pbmz+rkhwT8gNN+TlJQ/pyAr2aG3zrS/g+CN9U9UaAmgBLd6uCltIf5mxFwZBlUxZt8auldiTsTkkV",
+    "NZEbFGDzvfSacPQB30Lndix5T4mXxPmCBSpSEVeLo91Kqmz20ILesSH1Yx3hKsZUW7klT7gMVuTTj/z1Zvk+DJ/B7bAJG3viS8c9sbnd4YcrROxvGEDXpBof",
+    "q51CuEcaB7PC/0HmYz4+6yj0cKtr2g+ppWf4pkZrc4jkQI+LX35jTxVY2GyeYx6/1cnGk/r0LeIrWo6MteGQuO8ZZR1RYdbqj68fphb0Cd/CwA/qU0uaezzl",
+    "d3lxGV4aq8JRt3T1m4uLDxFMVA/faH18HpDdaaEaKcNFKu5S4d6j4esDvunivtDZTJPlE6tV5VUXBA5axKskYcSjwsxSLit8Cxw2k37kHHrelot+HBh/wySk",
+    "pqs4XmItrCSAIgDMz9nDP6lzwX6NvxZ8VTctbeAO7zjJlz3xKg1z98JDQBM+WaZmFa7Jg2U9PDzsAcbDA0TEvEVnRCwJgbkCPGhVPEMHAXzmGUMo1GARv91P",
+    "vxp80FovnxYMU3hC8bNmHfnylOKskjZgiwBSdu1r8gC5hOcwprCnM6OSGEQqy3g45xcAHAr8csXVZtZKR/6+BnxV3I7atiYtj8w57DCSY44oc1YNzZn8Ggow",
+    "usi7AqJ7UeC5Jnn6BqJJqXFu7b8ep18RPuiJ3L22xC8WrLEyiI5TVc0XXluxMcPY10ck0SkZRFcb9jhSDPt84I0YwL71jV5f8HFuRysJXKr1PYb6NtRZ2YVh",
+    "yeFaFbdLO87O0NCQ8+j8Iu2rb83tFb7p+KaVBKaUlgdEj8CnjzElWNUuvD81qcJQvvUzv8gXeesfvT7hwxjmlz2bHRPC2KtdmVArfVQqb+Lz66UmfKDcemc+",
+    "GQ7TQllm9vfH6ReHDxvrNz9/wlX4RlKH0F4WEZbhq4IRDRm3b+ymA+XwmdpNadp4qG47/frwcSEc377Pyo+26dcT8FVJX7GYwDdfIP0Nuu6sKlHsGLu8z5LV",
+    "4wdzQ4vptcCXS+EN+8EeOHemYsOEKuNf7r65hT1u+Qgx0t8wVnbMcqwqameU1PBx3m4H53mZ54KvuTS94pS2Ovj0owP5CC5fZcNqg2YxO68qsyA5qRK828H2",
+    "bK/pgvBphwipn2+A4xunj7gOVy6SYeGy2QpFvyKc0a48J/Z2Oz7na7ogfNrYSJhga8l5yv3qUfi0WwQOp35kHp+XYJor8KOFIW08qnvel3RJ+NTCHbZEL2eQ",
+    "edRpDZ8s38QxQig5Wzl8WvoBzur9vKJ3YfimN1ppy47z4imltUlbET62cQrqVFKEqUk80u6R/rof/LU9+yu6KHxGaZXdoOdlPlen4DXAh6RBY5xpJekNAlyZ",
+    "vPVC/P5i8JlTX1CXxj6I57jV8BVcByrnpDhJhwKoKq4AL+18K+yK4Jv+w0iLoS6NF0Xd8th/Za+TVowQp8vchnK6Vr/c268GX6E1IuyXapk3ENvcmrRsGFNV",
+    "gYHicw7f/35H+EpTm+mK7jCI8dRKwhJyWH/O4N2Sugqspt9PfY5tfD34WGV6Zk5txpiMeawu72pNdRHj8Sadv/Pj+gq2m3N/M/rN4asqDOJaGsYl9xhamP97",
+    "rOcBId4S/ipOwjQM6zcQ59mcoxEgB98VvpIFZHEgwANiOPE5aj6bw17x6ZDw2NZXHEoUGcn3dh31+In+XIg9OpghRtzmtd1wEhtzSynrzuF6ql3YO4vqC8LX",
+    "dWqzdCvC95+GxolOEFawkHTVO4XvS8KHzeFfpwEIB4YYW9WnGmMoZjsD4uH8orr7ifBBTfX29QQA7V3Gh0hA2FKdYaqvIb1Q0vGp8KEEvs9mHSEc+k+uUzxz",
+    "UGpt/Pv0N4APbOAAopguEAKJMA+RC+1xvc53u/g94GOdpfG/IoR1k8Nm6zOlssYC4ldDWXvbTn8b+MTgq5h4FWDlb77e/YQ+0/3fDQ646l4m1X212+nvBR+b",
+    "ewVFZs+//ILx4Z//CWPDg8GYa+F9Ln9rQf/l81yV8L3+82D6+8FnGMSi8mkHwKlk5Xte1Rqy1/vF9PeGr/z8TcK3E3u58XiNR9TC9Jn45dzNoauETx7SfPK1",
+    "xQTyONjL+y2sDGA7FrbTP/DVSl+6o2qoUB2OA/oPms7cUv6Br/Dk0zehzwp7bHdHtpN3/R4/6+u6DvjkOa90x0fnsDQt91deqDxwxfDN1NITvtIQyspyUGj2",
+    "c/oHvkb43rSd+pSTdVXQcpm6/BXDp+gdQ+xs4jyC1nV7G/yB70jg8mqMze129Dwjft8UPvMmwW6nU4E+z3FcD3za3Ho4NLaLfaLqXg98+k79Qoo7/QPf8Wf7",
+    "qxq92+kf+No8j+9VddHbxR/4Tphb/wqae13wjYuNudkna+51wTdd/M1oibzeDaZ/4DupJXLxuui3gI8hOAAMf126Lvpd4BO9zcXX+EL+H5DMQBpXNjgGAAAA",
+    "AElFTkSuQmCC",
+};
+
+const char* const buffMonkeyData[] = {
+    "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",
+};
+
+juce::Image loadPicture (const char* const* parts, int numParts)
 {
-    static const std::vector<std::vector<int>> scales = {
-        { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 },    // chromatic
-        { 0, 2, 4, 5, 7, 9, 11 },                    // major
-        { 0, 2, 3, 5, 7, 8, 10 },                    // natural minor
-        { 0, 2, 4, 7, 9 },                           // major pentatonic
-        { 0, 3, 5, 7, 10 } };                        // minor pentatonic
+    juce::String text;
+    for (int i = 0; i < numParts; ++i)
+        text << parts[i];
 
-    const int root = juce::jmax (0, keyBox.getSelectedItemIndex());
-    const auto& iv = scales[(size_t) juce::jlimit (0, (int) scales.size() - 1, scaleBox.getSelectedItemIndex())];
+    juce::MemoryOutputStream data;
+    if (! juce::Base64::convertFromBase64 (data, text))
+        return {};
 
-    bool on[12] = {};
-    for (int i : iv) on[(root + i) % 12] = true;
+    return juce::ImageFileFormat::loadFrom (data.getData(), data.getDataSize());
+}
 
-    for (int pc = 0; pc < 12; ++pc)
-        if (auto* prm = proc.apvts.getParameter ("note" + juce::String (pc)))
+//==============================================================================
+struct MonkLaf : juce::LookAndFeel_V4
+{
+    MonkLaf()
+    {
+        setColour (juce::ComboBox::backgroundColourId, cButton);
+        setColour (juce::ComboBox::outlineColourId, cLine);
+        setColour (juce::ComboBox::textColourId, cText);
+        setColour (juce::ComboBox::arrowColourId, cYellow);
+        setColour (juce::PopupMenu::backgroundColourId, cPanel);
+        setColour (juce::PopupMenu::textColourId, cText);
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, cYellow);
+        setColour (juce::PopupMenu::highlightedTextColourId, cPanel);
+    }
+
+    void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
+                           float start, float end, juce::Slider& s) override
+    {
+        auto area = juce::Rectangle<int> (x, y, w, h).toFloat();
+        auto label = area.removeFromBottom (22.0f);
+        const float size = juce::jmin (area.getWidth(), area.getHeight());
+        const auto c = area.getCentre();
+        const float r = size * 0.45f;
+        const float shown = (float) s.getProperties().getWithDefault ("shown", pos);
+        const float angle = start + shown * (end - start);
+        const bool centred = s.getComponentID() == "detune" || s.getComponentID() == "transpose";
+        const float from = centred ? start + (float) s.getProperties().getWithDefault ("zero", 0.5) * (end - start)
+                                   : start;
+        const juce::PathStrokeType stroke (size * 0.06f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+
+        juce::Path track;
+        track.addCentredArc (c.x, c.y, r, r, 0.0f, start, end, true);
+        g.setColour (juce::Colour (0xff0f0804));
+        g.strokePath (track, stroke);
+
+        if (std::abs (angle - from) > 0.02f)
+        {
+            juce::Path value;
+            value.addCentredArc (c.x, c.y, r, r, 0.0f, juce::jmin (from, angle), juce::jmax (from, angle), true);
+            g.setColour (cYellow);
+            g.strokePath (value, stroke);
+        }
+
+        const float body = size * 0.36f;
+        g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6e4829), c.x - body * 0.3f, c.y - body * 0.6f,
+                                                 juce::Colour (0xff1d1008), c.x + body, c.y + body, true));
+        g.fillEllipse (c.x - body, c.y - body, body * 2.0f, body * 2.0f);
+        g.setColour (juce::Colour (0xff7a5230));
+        g.drawEllipse (c.x - body, c.y - body, body * 2.0f, body * 2.0f, 1.0f);
+
+        const float dot = size * 0.032f;
+        const float dr = body * 0.82f;
+        g.setColour (cYellow);
+        g.fillEllipse (c.x + std::sin (angle) * dr - dot, c.y - std::cos (angle) * dr - dot, dot * 2.0f, dot * 2.0f);
+
+        g.setColour (cText);
+        g.setFont (uiFont (size * 0.19f, true));
+        g.drawText (valueText (s), area.withSizeKeepingCentre (body * 2.0f, body), juce::Justification::centred);
+        g.setFont (uiFont (14.0f));
+        g.drawText (s.getName(), label, juce::Justification::centred);
+    }
+
+    static juce::String valueText (juce::Slider& s)
+    {
+        const double v = s.getValue();
+        const auto id = s.getComponentID();
+
+        if (id == "detune")     // shown in cents, relative to A = 440 Hz
+        {
+            const int cents = juce::roundToInt (1200.0 * std::log2 (juce::jmax (1.0, v) / 440.0));
+            return (cents > 0 ? "+" : "") + juce::String (cents) + " ct";
+        }
+        if (id == "tolerance")  return juce::String (juce::roundToInt (v)) + " ct";
+        if (id == "amount")     return juce::String (juce::roundToInt (v)) + "%";
+        if (id == "transpose")  return (v > 0.005 ? "+" : "") + juce::String (v, 1) + " st";
+
+        return juce::String (juce::roundToInt (v));
+    }
+
+    void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&,
+                               bool over, bool) override
+    {
+        const auto r = b.getLocalBounds().toFloat().reduced (0.5f);
+        const auto id = b.getComponentID();
+        const bool on = b.getToggleState();
+
+        if (id == "white" || id == "black")
+        {
+            const bool white = id == "white";
+            auto fill = white ? (on ? cYellow : juce::Colour (0xfff7e7bd))
+                              : (on ? juce::Colour (0xffc98a17) : juce::Colour (0xff2a170c));
+            g.setColour (over ? fill.brighter (0.1f) : fill);
+            g.fillRoundedRectangle (r, 6.0f);
+            g.setColour (cLine);
+            g.drawRoundedRectangle (r, 6.0f, 1.0f);
+            return;
+        }
+
+        g.setColour (on ? cYellow : (over ? cButton.brighter (0.1f) : cButton));
+        g.fillRoundedRectangle (r, 7.0f);
+        g.setColour (on ? cYellow : cLine);
+        g.drawRoundedRectangle (r, 7.0f, 1.0f);
+    }
+
+    void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
+    {
+        const auto id = b.getComponentID();
+        const bool on = b.getToggleState();
+        const bool key = id == "white" || id == "black";
+
+        g.setColour (id == "black" ? (on ? juce::Colours::white : cText)
+                                   : (on || id == "white" ? cPanel : cText));
+        g.setFont (uiFont (key ? 12.0f : 14.0f, on));
+
+        auto r = b.getLocalBounds();
+        g.drawText (b.getButtonText(), key ? r.removeFromBottom (28) : r, juce::Justification::centred);
+    }
+};
+
+//==============================================================================
+// Splashes, splats and drips. Sits on top of everything and ignores the mouse.
+struct Sauce : juce::Component
+{
+    struct Drop  { float x, y, vx, vy, r, life; int colour; };
+    struct Splat { float x, y, r, life, slide, speed; int colour; std::vector<juce::Point<float>> bits; };
+
+    const juce::Point<float> orb { 264.0f, 319.0f };
+    std::vector<Drop> drops;
+    std::vector<Splat> splats;
+    juce::Random random;
+    float level = 0.0f, power = 0.0f, time = 0.0f, spurt = 0.0f, splatTimer = 0.0f;
+
+    Sauce() { setInterceptsMouseClicks (false, false); }
+
+    static juce::Colour colour (int i)
+    {
+        return juce::Colour (i == 0 ? 0xffffc21a : i == 1 ? 0xffffd23f : 0xffffa813);
+    }
+
+    bool active() const { return power > 0.0f || level > 0.01f || ! drops.empty() || ! splats.empty(); }
+
+    void addDrop()
+    {
+        if (drops.size() >= 350)
+            return;
+
+        const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
+        const float s = 5.0f + random.nextFloat() * (9.0f + power * 9.0f);
+        drops.push_back ({ orb.x + std::cos (a) * 105.0f, orb.y + std::sin (a) * 105.0f,
+                           std::cos (a) * s, std::sin (a) * s - 5.0f,
+                           8.0f + random.nextFloat() * (11.0f + power * 10.0f), 1.0f, random.nextInt (3) });
+    }
+
+    void addSplat()
+    {
+        if (splats.size() > 26)
+            return;
+
+        const float x = 30.0f + random.nextFloat() * 700.0f;
+        const float y = 80.0f + random.nextFloat() * 470.0f;
+        if (orb.getDistanceFrom ({ x, y }) < 165.0f)
+            return;
+
+        Splat s { x, y, 12.0f + random.nextFloat() * (12.0f + power * 10.0f), 1.0f, 0.0f,
+                  0.3f + random.nextFloat() * 0.9f, random.nextInt (3), {} };
+
+        for (int i = 0; i < 9; ++i)
+        {
+            const float a = random.nextFloat() * juce::MathConstants<float>::twoPi;
+            const float d = s.r * (0.8f + random.nextFloat() * 1.1f);
+            s.bits.push_back ({ std::cos (a) * d, std::sin (a) * d });
+        }
+        splats.push_back (std::move (s));
+    }
+
+    void burst()
+    {
+        for (int i = 0; i < 100; ++i)  addDrop();
+        for (int i = 0; i < 7; ++i)    addSplat();
+    }
+
+    // called 60 times a second
+    void advance (float newPower)
+    {
+        const bool wasActive = active();
+        power = newPower;
+        time += 1.0f / 60.0f;
+        level += (power - level) * 0.07f;
+        if (power <= 0.0f && level <= 0.01f)
+            level = 0.0f;
+
+        for (spurt += power * 1.6f; spurt >= 1.0f; spurt -= 1.0f)               addDrop();
+        for (splatTimer += power * 0.09f; splatTimer >= 1.0f; splatTimer -= 1.0f) addSplat();
+
+        for (auto& d : drops)
+        {
+            d.x += d.vx;  d.y += d.vy;
+            d.vy += 0.24f;  d.vx *= 0.98f;
+            d.life -= 0.017f;
+        }
+        for (auto& s : splats)
+        {
+            s.life -= power > 0.0f ? 0.008f : 0.024f;
+            s.slide += s.speed;
+        }
+
+        for (size_t i = drops.size(); i-- > 0;)
+            if (drops[i].life <= 0.0f)  drops.erase (drops.begin() + (std::ptrdiff_t) i);
+        for (size_t i = splats.size(); i-- > 0;)
+            if (splats[i].life <= 0.0f) splats.erase (splats.begin() + (std::ptrdiff_t) i);
+
+        if (wasActive || active())
+            repaint();
+    }
+
+    static void blob (juce::Graphics& g, float x, float y, float r)
+    {
+        if (r > 0.1f)
+            g.fillEllipse (x - r, y - r, r * 2.0f, r * 2.0f);
+    }
+
+    static void streak (juce::Graphics& g, float x1, float y1, float x2, float y2, float width)
+    {
+        juce::Path p;
+        p.startNewSubPath (x1, y1);
+        p.lineTo (x2, y2);
+        g.strokePath (p, juce::PathStrokeType (juce::jmax (0.1f, width), juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        if (level > 0.01f)
+        {
+            // curtain dripping from the top bar
+            g.setColour (colour (0));
+            g.fillRect (0.0f, 54.0f, (float) designW, 18.0f * level);
+            for (int i = 0; i < 19; ++i)
+            {
+                const float x = 20.0f + i * 54.0f + std::sin (i * 7.3f) * 16.0f;
+                const float len = (18.0f + 46.0f * std::abs (std::sin (i * 2.7f)) + 22.0f * std::sin (time * 2.0f + i * 1.9f))
+                                  * level * (x > 760.0f ? 0.45f : 1.0f);
+                streak (g, x, 64.0f, x, 64.0f + len, 17.0f * level);
+                blob (g, x, 64.0f + len, 11.0f * level);
+            }
+
+            // sloshing pool along the bottom
+            g.setColour (colour (1));
+            juce::Path pool;
+            pool.startNewSubPath (0.0f, 860.0f);
+            for (int x = 0; x <= designW; x += 24)
+                pool.lineTo ((float) x, 852.0f - 34.0f * level
+                             + (std::sin (x * 0.025f + time * 4.0f) * 11.0f + std::sin (x * 0.061f - time * 6.0f) * 6.0f) * level);
+            pool.lineTo ((float) designW, 860.0f);
+            pool.closeSubPath();
+            g.fillPath (pool);
+
+            // sauce round the banana, with stretching drips
+            juce::Path rim;
+            const float half = juce::MathConstants<float>::pi * 0.32f * level;
+            rim.addCentredArc (orb.x, orb.y, 180.0f, 180.0f, 0.0f,
+                               juce::MathConstants<float>::pi - half, juce::MathConstants<float>::pi + half, true);
+            g.strokePath (rim, juce::PathStrokeType (44.0f * level, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+            for (int i = 0; i < 6; ++i)
+            {
+                const float at = 0.22f + i * 0.115f;
+                const float a = juce::MathConstants<float>::pi * (0.5f + (at - 0.5f) * 0.64f * level);
+                const float x = orb.x + std::cos (a) * 180.0f;
+                const float y = orb.y + std::sin (a) * 180.0f;
+                const float u = std::fmod (time * (0.9f - i * 0.04f) * 0.6f + i * 0.37f, 1.0f);
+                const float len = smooth (u / 0.75f) * 110.0f * level;
+                const float w = 21.0f * level;
+                const float fall = u > 0.75f ? (u - 0.75f) / 0.25f : 0.0f;
+                streak (g, x, y, x, y + len, w * (1.15f - 0.55f * u));
+                blob (g, x, y + len + fall * fall * 60.0f, w * 0.85f * (1.0f - fall * 0.7f));
+            }
+        }
+
+        for (const auto& s : splats)
+        {
+            const float k = smooth (s.life * 2.5f);
+            g.setColour (colour (s.colour));
+            blob (g, s.x, s.y, s.r * k);
+            for (size_t i = 0; i < s.bits.size(); ++i)
+            {
+                const auto b = s.bits[i];
+                const float br = s.r * (0.2f + 0.03f * (float) i) * k;
+                streak (g, s.x, s.y, s.x + b.x, s.y + b.y, br * 0.8f);
+                blob (g, s.x + b.x, s.y + b.y, br);
+            }
+            streak (g, s.x, s.y, s.x, s.y + s.slide, s.r * 0.6f * k);
+            blob (g, s.x, s.y + s.slide, s.r * 0.45f * k);
+        }
+
+        for (const auto& d : drops)
+        {
+            const float k = smooth (d.life * 1.5f);
+            g.setColour (colour (d.colour));
+            streak (g, d.x, d.y, d.x - d.vx * 2.4f, d.y - d.vy * 2.4f, d.r * k * 1.1f);
+            blob (g, d.x, d.y, d.r * k);
+        }
+    }
+};
+} // namespace
+
+//==============================================================================
+struct MonkTuneEditor::Ui : juce::Component, private juce::Timer
+{
+    using APVTS = juce::AudioProcessorValueTreeState;
+
+    MonkTuneProcessor& proc;
+    MonkLaf laf;                                   // declared first so it is destroyed last
+
+    juce::Slider speed, tolerance, amount, detune, transpose;
+    juce::TextButton lowLatency { "Low Latency" }, bypass { "Bypass" };
+    juce::TextButton presets[5];
+    juce::TextButton keys[12];
+    juce::ComboBox keyBox, scaleBox;
+    Sauce sauce;
+
+    std::vector<std::unique_ptr<APVTS::SliderAttachment>> sliderLinks;
+    std::vector<std::unique_ptr<APVTS::ButtonAttachment>> buttonLinks;
+
+    juce::Image banana, smallMonkey, buffMonkey;
+
+    float hard = 0.0f, shownHard = 0.0f, beastMix = 0.0f, clock = 0.0f;
+    bool beast = false;
+
+    explicit Ui (MonkTuneProcessor& p) : proc (p)
+    {
+        banana      = loadPicture (bananaData,      juce::numElementsInArray (bananaData));
+        smallMonkey = loadPicture (smallMonkeyData, juce::numElementsInArray (smallMonkeyData));
+        buffMonkey  = loadPicture (buffMonkeyData,  juce::numElementsInArray (buffMonkeyData));
+
+        addKnob (speed,     "speed",     "speed",     "Retune Speed");
+        addKnob (tolerance, "tolerance", "tolerance", "Tolerance");
+        addKnob (detune,    "reference", "detune",    "Detune");
+        addKnob (amount,    "amount",    "amount",    "Amount");
+        addKnob (transpose, "transpose", "transpose", "Transpose");
+
+        addToggle (lowLatency, "lowlatency");
+        addToggle (bypass, "bypass");
+
+        for (int i = 0; i < 5; ++i)
+        {
+            presets[i].setButtonText (juce::String (i + 1));
+            presets[i].onClick = [this, i] { applyPreset (i); };
+            addAndMakeVisible (presets[i]);
+        }
+
+        const char* names[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        for (int i = 0; i < 12; ++i)
+        {
+            const bool black = juce::String (names[i]).containsChar ('#');
+            keys[i].setButtonText (names[i]);
+            keys[i].setComponentID (black ? "black" : "white");
+            addToggle (keys[i], "note" + juce::String (i));
+        }
+        for (auto& k : keys)
+            if (k.getComponentID() == "black")
+                k.toFront (false);
+
+        keyBox.addItemList ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, 1);
+        scaleBox.addItemList ({ "Chromatic", "Major", "Minor", "Major Pentatonic", "Minor Pentatonic" }, 1);
+        keyBox.setSelectedItemIndex (0, juce::dontSendNotification);
+        scaleBox.setSelectedItemIndex (0, juce::dontSendNotification);
+        keyBox.onChange = scaleBox.onChange = [this] { applyScale(); repaint(); };
+        addAndMakeVisible (keyBox);
+        addAndMakeVisible (scaleBox);
+
+        addAndMakeVisible (sauce);                 // last, so it is drawn on top
+        layOut();
+
+        // start in the right state without a burst
+        hard = shownHard = readHardness();
+        beast = hard >= 0.65f;
+        beastMix = beast ? 1.0f : 0.0f;
+        startTimerHz (60);
+    }
+
+    ~Ui() override { stopTimer(); }
+
+    void addKnob (juce::Slider& s, const juce::String& paramID, const juce::String& id, const juce::String& name)
+    {
+        s.setName (name);
+        s.setComponentID (id);
+        s.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        s.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        s.setRotaryParameters (juce::degreesToRadians (225.0f), juce::degreesToRadians (495.0f), true);
+        s.setMouseDragSensitivity (320);
+        addAndMakeVisible (s);
+        sliderLinks.push_back (std::make_unique<APVTS::SliderAttachment> (proc.apvts, paramID, s));
+
+        const double zero = id == "detune" ? 440.0 : 0.0;
+        if (id == "detune" || id == "transpose")
+        {
+            s.getProperties().set ("zero", s.valueToProportionOfLength (
+                juce::jlimit (s.getMinimum(), s.getMaximum(), zero)));
+            s.setDoubleClickReturnValue (true, zero);
+        }
+        s.getProperties().set ("shown", s.valueToProportionOfLength (s.getValue()));
+    }
+
+    void addToggle (juce::Button& b, const juce::String& paramID)
+    {
+        b.setClickingTogglesState (true);
+        addAndMakeVisible (b);
+        buttonLinks.push_back (std::make_unique<APVTS::ButtonAttachment> (proc.apvts, paramID, b));
+    }
+
+    void setParam (const juce::String& id, float normalised)
+    {
+        if (auto* prm = proc.apvts.getParameter (id))
         {
             prm->beginChangeGesture();
-            prm->setValueNotifyingHost (on[pc] ? 1.f : 0.f);
+            prm->setValueNotifyingHost (normalised);
             prm->endChangeGesture();
         }
+    }
+
+    void applyPreset (int i)
+    {
+        const float speeds[]  = { 0.20f, 0.35f, 0.50f, 0.80f, 1.00f };
+        const float amounts[] = { 1.00f, 0.70f, 0.90f, 1.00f, 1.00f };
+        setParam ("speed", higherSpeedIsHarder ? speeds[i] : 1.0f - speeds[i]);
+        setParam ("amount", amounts[i]);
+    }
+
+    void applyScale()
+    {
+        static const std::vector<std::vector<int>> scales = {
+            { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 },    // chromatic
+            { 0, 2, 4, 5, 7, 9, 11 },                    // major
+            { 0, 2, 3, 5, 7, 8, 10 },                    // natural minor
+            { 0, 2, 4, 7, 9 },                           // major pentatonic
+            { 0, 3, 5, 7, 10 } };                        // minor pentatonic
+
+        const int root = juce::jmax (0, keyBox.getSelectedItemIndex());
+        const auto& steps = scales[(size_t) juce::jlimit (0, (int) scales.size() - 1, scaleBox.getSelectedItemIndex())];
+
+        bool on[12] = {};
+        for (int i : steps)
+            on[(root + i) % 12] = true;
+
+        for (int note = 0; note < 12; ++note)
+            setParam ("note" + juce::String (note), on[note] ? 1.0f : 0.0f);
+    }
+
+    float readHardness()
+    {
+        const float p = (float) speed.valueToProportionOfLength (speed.getValue());
+        return higherSpeedIsHarder ? p : 1.0f - p;
+    }
+
+    void timerCallback() override
+    {
+        clock += 1.0f / 60.0f;
+
+        // glide the knob graphics towards the real values
+        for (auto* s : { &speed, &tolerance, &detune, &amount, &transpose })
+        {
+            const float target = (float) s->valueToProportionOfLength (s->getValue());
+            const float now = (float) s->getProperties().getWithDefault ("shown", target);
+            if (std::abs (target - now) > 0.0005f)
+            {
+                s->getProperties().set ("shown", now + (target - now) * 0.22f);
+                s->repaint();
+            }
+        }
+
+        hard = bypass.getToggleState() ? 0.0f : readHardness();
+        shownHard += (hard - shownHard) * 0.14f;
+
+        const bool wasBeast = beast;
+        beast = beast ? shownHard >= 0.62f : shownHard >= 0.65f;
+        if (beast && ! wasBeast)
+            sauce.burst();
+
+        beastMix += ((beast ? 1.0f : 0.0f) - beastMix) * 0.14f;
+        sauce.advance (beast ? juce::jmax (0.05f, (shownHard - 0.62f) / 0.38f) : 0.0f);
+
+        // shake at the very top
+        const bool shaking = shownHard >= 0.9f;
+        shake = shaking ? std::sin (clock * 90.0f) * 3.0f : 0.0f;
+
+        repaint (0, 64, 760, 510);                 // banana and monkey
+    }
+
+    float shake = 0.0f;
+
+    //==========================================================================
+    void drawBanana (juce::Graphics& g)
+    {
+        const juce::Point<float> c (264.0f + shake, 319.0f);
+
+        // glowing orb
+        const float glow = 0.12f + shownHard * 0.4f;
+        g.setGradientFill (juce::ColourGradient (cGold.withAlpha (glow), c.x, c.y,
+                                                 cGold.withAlpha (0.0f), c.x + 240.0f, c.y, true));
+        g.fillEllipse (c.x - 240.0f, c.y - 240.0f, 480.0f, 480.0f);
+
+        juce::ColourGradient disc (juce::Colour (0xff5b3a1d), c.x, c.y, juce::Colour (0xff0f0804), c.x + 188.0f, c.y, true);
+        disc.addColour (0.54, juce::Colour (0xff4a2f18));
+        disc.addColour (0.78, juce::Colour (0xff150b05));
+        disc.addColour (0.92, juce::Colour (0xff3b2615));
+        g.setGradientFill (disc);
+        g.fillEllipse (c.x - 188.0f, c.y - 188.0f, 376.0f, 376.0f);
+        g.setColour (cGold.withAlpha (0.35f));
+        g.drawEllipse (c.x - 124.0f, c.y - 124.0f, 248.0f, 248.0f, 9.0f);
+        g.setColour (cYellow);
+        g.drawEllipse (c.x - 124.0f, c.y - 124.0f, 248.0f, 248.0f, 3.0f);
+
+        const float fade = smooth ((shownHard - 0.50f) / 0.17f);
+        const float open = smooth ((shownHard - 0.55f) / 0.43f);
+        const float bob = std::sin (clock * 2.0f) * 4.0f;
+
+        if (fade < 0.99f && banana.isValid())
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            g.setOpacity (1.0f - fade);
+            g.drawImage (banana, juce::Rectangle<float> (230.0f, 210.0f).withCentre ({ c.x, c.y + bob }),
+                         juce::RectanglePlacement::centred);
+        }
+
+        if (fade > 0.01f)
+        {
+            juce::Graphics::ScopedSaveState save (g);
+            const float scale = 1.46f * (0.82f + 0.18f * fade + 0.04f * open);
+            g.addTransform (juce::AffineTransform::translation (-100.0f, -105.0f)
+                                .scaled (scale)
+                                .translated (c.x, c.y + bob));
+            g.beginTransparencyLayer (fade);
+
+            auto part = [&g] (const char* svg, juce::Colour fill, const juce::AffineTransform& t)
+            {
+                auto path = juce::Drawable::parseSVGPath (svg);
+                path.applyTransform (t);
+                g.setColour (fill);
+                g.fillPath (path);
+                g.setColour (cInk);
+                g.strokePath (path, juce::PathStrokeType (5.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            };
+
+            const float swing = juce::degreesToRadians (114.0f * open);
+            part ("M78 138C72 95 80 45 104 22C113 14 124 20 124 34C127 72 126 108 122 138Z",
+                  juce::Colour (0xfffff0bd), {});
+            part ("M76 134C66 100 72 60 101 24C94 62 96 100 101 134Z",
+                  juce::Colour (0xffffc62e), juce::AffineTransform::rotation (-swing, 100.0f, 132.0f));
+            part ("M99 134C106 100 108 62 103 24C128 56 132 98 124 134Z",
+                  juce::Colour (0xffffd84a), juce::AffineTransform::rotation (swing, 100.0f, 132.0f));
+            part ("M82 134C84 100 92 74 102 58C112 76 118 102 118 134Z",
+                  juce::Colour (0xffffe066), juce::AffineTransform::scale (1.0f, 1.0f - 1.55f * open, 100.0f, 132.0f));
+            part ("M74 128Q100 144 126 128C128 152 118 168 108 174L110 188L92 190L92 174C80 166 72 150 74 128Z",
+                  juce::Colour (0xffffc62e), {});
+
+            g.endTransparencyLayer();
+        }
+    }
+
+    void drawMonkey (juce::Graphics& g)
+    {
+        const juce::Rectangle<float> stage (466.0f + shake, 150.0f, 272.0f, 272.0f);
+
+        auto draw = [&g, stage] (const juce::Image& image, float opacity, float scale)
+        {
+            if (! image.isValid() || opacity < 0.01f)
+                return;
+
+            juce::Graphics::ScopedSaveState save (g);
+            g.setOpacity (juce::jlimit (0.0f, 1.0f, opacity));
+            g.drawImage (image, stage.withSizeKeepingCentre (stage.getWidth() * scale, stage.getHeight() * scale),
+                         juce::RectanglePlacement::centred);
+        };
+
+        draw (smallMonkey, 1.0f - beastMix, 0.68f + shownHard * 0.25f);
+        draw (buffMonkey,  beastMix,        0.60f + beastMix * (0.30f + shownHard * 0.12f));
+
+        const juce::String mood = beast ? (shownHard >= 0.9f ? "MAX MONK POWER" : "Beast mode")
+                                        : (shownHard >= 0.35f ? "Warming up" : "Chill monk");
+        g.setColour (beast ? cYellow : cMuted);
+        g.setFont (uiFont (20.0f, true));
+        g.drawText (mood, 466, 434, 272, 28, juce::Justification::centred);
+
+        juce::Rectangle<float> meter (492.0f, 470.0f, 220.0f, 7.0f);
+        g.setColour (juce::Colour (0xff0f0804));
+        g.fillRoundedRectangle (meter, 3.5f);
+        g.setGradientFill (juce::ColourGradient (cBrown, meter.getX(), 0.0f, cYellow, meter.getRight(), 0.0f, false));
+        g.fillRoundedRectangle (meter.withWidth (meter.getWidth() * juce::jlimit (0.0f, 1.0f, shownHard)), 3.5f);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.fillAll (cBg);
+        g.setColour (cTop);    g.fillRect (0, 0, designW, 64);
+        g.setColour (cPanel);  g.fillRect (0, 574, designW, 52);
+        g.setColour (cLine);
+        for (int y : { 64, 574, 626 })
+            g.fillRect (0, y, designW, 1);
+
+        g.setFont (uiFont (30.0f, true));
+        g.setColour (cText);
+        g.drawText ("Monk", 354, 14, 150, 36, juce::Justification::centredRight);
+        g.setColour (cYellow);
+        g.drawText ("Tune", 504, 14, 150, 36, juce::Justification::centredLeft);
+
+        g.setColour (cMuted);
+        g.setFont (uiFont (14.0f));
+        g.drawText ("Key", 20, 585, 40, 30, juce::Justification::centredLeft);
+
+        g.setColour (cTop);
+        g.fillRoundedRectangle (14.0f, 640.0f, 112.0f, 186.0f, 10.0f);
+        g.setColour (cYellow);
+        g.setFont (uiFont (52.0f, true));
+        g.drawText (keyBox.getText(), 14, 690, 112, 60, juce::Justification::centred);
+        g.setColour (cMuted);
+        g.setFont (uiFont (13.0f));
+        g.drawFittedText (scaleBox.getText().toLowerCase(), 18, 752, 104, 36, juce::Justification::centred, 2);
+
+        drawBanana (g);
+        drawMonkey (g);
+    }
+
+    void layOut()
+    {
+        bypass.setBounds (900, 18, 90, 28);
+
+        for (int i = 0; i < 5; ++i)
+            presets[i].setBounds (20, 215 + i * 42, 44, 34);
+
+        speed.setBounds     (786,  82, 190, 210);
+        tolerance.setBounds (772, 300, 100, 122);
+        detune.setBounds    (890, 300, 100, 122);
+        amount.setBounds    (772, 436, 100, 122);
+        transpose.setBounds (890, 436, 100, 122);
+
+        keyBox.setBounds     (60, 585, 76, 30);
+        scaleBox.setBounds   (148, 585, 180, 30);
+        lowLatency.setBounds (864, 585, 126, 30);
+
+        const int x0 = 140, y0 = 640, width = 854, height = 186;
+        const float white = width / 7.0f;
+        int whitesSoFar = 0;
+        for (auto& k : keys)
+        {
+            if (k.getComponentID() == "white")
+            {
+                k.setBounds (x0 + juce::roundToInt (whitesSoFar * white), y0, juce::roundToInt (white) - 2, height);
+                ++whitesSoFar;
+            }
+            else
+            {
+                k.setBounds (x0 + juce::roundToInt (whitesSoFar * white - white * 0.32f), y0,
+                             juce::roundToInt (white * 0.64f), juce::roundToInt (height * 0.62f));
+            }
+        }
+
+        sauce.setBounds (0, 0, designW, designH);
+    }
+};
+
+//==============================================================================
+MonkTuneEditor::MonkTuneEditor (MonkTuneProcessor& p)
+    : AudioProcessorEditor (&p), ui (std::make_unique<Ui> (p))
+{
+    setLookAndFeel (&ui->laf);
+    addAndMakeVisible (*ui);
+
+    setResizable (true, true);
+    setResizeLimits (630, 525, 1260, 1050);
+    getConstrainer()->setFixedAspectRatio ((double) designW / designH);
+    setSize (882, 735);                            // drag the corner to resize
+}
+
+MonkTuneEditor::~MonkTuneEditor()
+{
+    setLookAndFeel (nullptr);
+    ui.reset();
 }
 
 void MonkTuneEditor::paint (juce::Graphics& g)
 {
-    g.setGradientFill (juce::ColourGradient (Monk::bgTop, 0.f, 0.f, Monk::bgBottom, 0.f, (float) getHeight(), false));
-    g.fillAll();
-
-    g.setColour (juce::Colours::white);
-    g.setFont (Monk::font (28.f, true));
-    g.drawText ("MonkTune", 26, 14, 300, 36, juce::Justification::centredLeft);
-
-    g.setColour (juce::Colour (0x0fffffff));
-    g.fillRoundedRectangle (knobPanel.toFloat(), 18.f);
-    g.setColour (juce::Colour (0x1affffff));
-    g.drawRoundedRectangle (knobPanel.toFloat().reduced (0.5f), 18.f, 1.f);
+    g.fillAll (cBg);
 }
 
 void MonkTuneEditor::resized()
 {
-    auto area = getLocalBounds().reduced (24);
-    area.removeFromTop (46);                                  // title
-    keyboard.setBounds (area.removeFromBottom (150));
-    area.removeFromBottom (10);
-
-    auto strip = area.removeFromBottom (34);
-    area.removeFromBottom (10);
-    lowLatency.setBounds (strip.removeFromLeft (130));
-    strip.removeFromLeft (6);
-    bypass.setBounds (strip.removeFromLeft (90));
-    scaleBox.setBounds (strip.removeFromRight (160).reduced (0, 3));
-    strip.removeFromRight (8);
-    keyBox.setBounds (strip.removeFromRight (80).reduced (0, 3));
-
-    orb.setBounds (area.removeFromLeft (area.getHeight()));   // square
-    area.removeFromLeft (16);
-    knobPanel = area;
-
-    auto k = area.reduced (14);
-    const int x = k.getX(), y = k.getY();
-    speed.setBounds     (x,       y,       190, 214);
-    tolerance.setBounds (x + 225, y + 6,   120, 140);
-    amount.setBounds    (x + 210, y + 148, 156, 166);
-    transpose.setBounds (x,       y + 214, 100, 100);
-    reference.setBounds (x + 100, y + 214, 100, 100);
+    ui->setBounds (0, 0, designW, designH);
+    ui->setTransform (juce::AffineTransform::scale ((float) getWidth() / (float) designW));
 }
